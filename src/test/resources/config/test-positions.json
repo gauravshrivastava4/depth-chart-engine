@@ -1,0 +1,5 @@
+[
+  { "sportCode": "NFL", "code": "QB",  "name": "Quarterback",        "category": "OFFENSE", "displayOrder": 1 },
+  { "sportCode": "NFL", "code": "RB",  "name": "Running Back",       "category": "OFFENSE", "displayOrder": 2 },
+  { "sportCode": "NFL", "code": "LWR", "name": "Left Wide Receiver", "category": "OFFENSE", "displayOrder": 3 }
+]

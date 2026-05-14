@@ -1,0 +1,14 @@
+depthchart:
+  data-loader:
+    enabled: false
+
+logging:
+  level:
+    root: WARN
+    com.fanduel.challenge: WARN
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

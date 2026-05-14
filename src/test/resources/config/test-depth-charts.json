@@ -1,0 +1,5 @@
+[
+  { "teamCode": "TB", "positionCode": "QB",  "player": { "number": 12, "name": "Tom Brady" },      "depth": 0 },
+  { "teamCode": "TB", "positionCode": "QB",  "player": { "number": 11, "name": "Blaine Gabbert" }, "depth": 1 },
+  { "teamCode": "TB", "positionCode": "LWR", "player": { "number": 13, "name": "Mike Evans" },     "depth": 0 }
+]

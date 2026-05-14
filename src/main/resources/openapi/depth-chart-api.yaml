@@ -1,0 +1,590 @@
+openapi: 3.0.3
+info:
+  title: Depth Chart API
+  description: |
+    REST API for NFL depth chart management.
+
+    ## Core Operations
+
+    1. **addPlayerToDepthChart** — Add a player at a position with optional depth.
+       Omitting depth appends the player to the end. Inserting at a specific depth
+       shifts existing players down.
+
+    2. **removePlayerFromDepthChart** — Remove a player from a position.
+       Returns the removed player when found, or 204 No Content when not found.
+
+    3. **getBackups** — Get all backup players listed after a given player.
+       Returns `[]` when there are no backups or when the player is not on the chart.
+
+    4. **getFullDepthChart** — Get the complete depth chart for a team with all positions.
+
+    ## Domain Rules
+
+    - Player number uniquely identifies a player within a team
+    - Same player can appear at multiple positions (e.g., Josh Wells at LT and RT)
+    - Same player cannot appear twice within one position (reinsertion moves them)
+    - Depth is 0-indexed (0 = starter)
+    - Depth > current list size is rejected with 400 Bad Request
+
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+tags:
+  - name: Sport
+    description: Sport management
+  - name: Team
+    description: Team management
+  - name: Position
+    description: Position management
+  - name: Depth Chart
+    description: Team depth chart operations
+
+paths:
+  /api/v1/sports:
+    post:
+      tags:
+        - Sport
+      summary: Create a sport
+      description: Creates a new sport with a unique code and display name.
+      operationId: createSport
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSportRequest"
+            example:
+              code: NFL
+              name: National Football League
+      responses:
+        "201":
+          description: Sport created
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/DuplicateResource"
+
+  /api/v1/sports/{sportCode}/teams:
+    post:
+      tags:
+        - Team
+      summary: Create a team
+      description: Creates a new team under the specified sport.
+      operationId: createTeam
+      parameters:
+        - $ref: "#/components/parameters/SportCode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTeamRequest"
+            example:
+              code: TB
+              name: Buccaneers
+      responses:
+        "201":
+          description: Team created
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/SportNotFound"
+        "409":
+          $ref: "#/components/responses/DuplicateResource"
+
+  /api/v1/sports/{sportCode}/positions:
+    post:
+      tags:
+        - Position
+      summary: Create a position
+      description: Creates a new position under the specified sport.
+      operationId: createPosition
+      parameters:
+        - $ref: "#/components/parameters/SportCode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePositionRequest"
+            example:
+              code: QB
+              name: Quarterback
+              category: Offense
+              displayOrder: 1
+      responses:
+        "201":
+          description: Position created
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/SportNotFound"
+        "409":
+          $ref: "#/components/responses/DuplicateResource"
+
+  /api/v1/teams/{teamCode}/depth-chart/positions/{positionCode}/players:
+    post:
+      tags:
+        - Depth Chart
+      summary: Add player to depth chart
+      description: |
+        Adds a player to the depth chart at the specified position.
+
+        **Depth behavior:**
+        - `depth: 0` = starter (top of chart)
+        - `depth: null` or omitted = append to end
+        - `depth > current size` = rejected with 400 Bad Request
+
+        **Duplicate handling:**
+        If the same player (by jersey number) already exists at this position,
+        they are removed and reinserted at the new depth (move, not duplicate).
+      operationId: addPlayerToDepthChart
+      parameters:
+        - $ref: "#/components/parameters/TeamCode"
+        - $ref: "#/components/parameters/PositionCode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddPlayerRequest"
+            examples:
+              starter:
+                summary: Add as starter (depth 0)
+                value:
+                  player:
+                    number: 12
+                    name: Tom Brady
+                  depth: 0
+              append:
+                summary: Append to end (depth omitted)
+                value:
+                  player:
+                    number: 11
+                    name: Blaine Gabbert
+              specificDepth:
+                summary: Insert at specific depth
+                value:
+                  player:
+                    number: 2
+                    name: Kyle Trask
+                  depth: 1
+      responses:
+        "201":
+          description: Player added to depth chart
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/teams/{teamCode}/depth-chart/positions/{positionCode}/players/{playerNumber}:
+    delete:
+      tags:
+        - Depth Chart
+      summary: Remove player from depth chart
+      description: |
+        Removes a player from the depth chart at the specified position.
+
+        **Response behavior:**
+        - 200 OK with removed player when found
+        - 204 No Content when player was not at this position
+
+        Players below the removed player are promoted up by one position.
+      operationId: removePlayerFromDepthChart
+      parameters:
+        - $ref: "#/components/parameters/TeamCode"
+        - $ref: "#/components/parameters/PositionCode"
+        - $ref: "#/components/parameters/PlayerNumber"
+      responses:
+        "200":
+          description: Player removed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlayerResponse"
+              example:
+                number: 12
+                name: Tom Brady
+        "204":
+          description: Player was not at this position (no content)
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/teams/{teamCode}/depth-chart/positions/{positionCode}/players/{playerNumber}/backups:
+    get:
+      tags:
+        - Depth Chart
+      summary: Get backup players
+      description: |
+        Returns all backup players for a given player at a position.
+
+        Backups are players with a higher depth index (lower priority) than the specified player.
+
+        **Returns `[]` when:**
+        - Player has no backups (is last on chart)
+        - Player is not on the chart at this position
+      operationId: getBackups
+      parameters:
+        - $ref: "#/components/parameters/TeamCode"
+        - $ref: "#/components/parameters/PositionCode"
+        - $ref: "#/components/parameters/PlayerNumber"
+      responses:
+        "200":
+          description: List of backup players in depth order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PlayerResponse"
+              examples:
+                withBackups:
+                  summary: Player with backups
+                  value:
+                    - number: 11
+                      name: Blaine Gabbert
+                    - number: 2
+                      name: Kyle Trask
+                noBackups:
+                  summary: No backups (empty array)
+                  value: []
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/teams/{teamCode}/depth-chart:
+    get:
+      tags:
+        - Depth Chart
+      summary: Get full depth chart
+      description: |
+        Returns the complete depth chart for a team.
+
+        **Response includes:**
+        - All positions configured for the team's sport
+        - Players at each position in depth order (index 0 = starter)
+        - Empty arrays for positions with no players
+
+        **Position ordering:**
+        Positions are returned in deterministic display order: Offense → Defense → Special Teams.
+      operationId: getFullDepthChart
+      parameters:
+        - $ref: "#/components/parameters/TeamCode"
+      responses:
+        "200":
+          description: Full depth chart
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepthChartResponse"
+              example:
+                teamCode: TB
+                teamName: Buccaneers
+                positions:
+                  QB:
+                    - number: 12
+                      name: Tom Brady
+                    - number: 11
+                      name: Blaine Gabbert
+                    - number: 2
+                      name: Kyle Trask
+                  RB:
+                    - number: 7
+                      name: Leonard Fournette
+                    - number: 27
+                      name: Ronald Jones II
+                  LWR:
+                    - number: 13
+                      name: Mike Evans
+                    - number: 1
+                      name: Jaelon Darden
+                  FB: []
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  parameters:
+    SportCode:
+      name: sportCode
+      in: path
+      required: true
+      description: Sport identifier (e.g., NFL, NBA)
+      schema:
+        type: string
+        minLength: 1
+      example: NFL
+
+    TeamCode:
+      name: teamCode
+      in: path
+      required: true
+      description: Team code (e.g., TB for Tampa Bay Buccaneers)
+      schema:
+        type: string
+        minLength: 1
+      example: TB
+
+    PositionCode:
+      name: positionCode
+      in: path
+      required: true
+      description: Position code (e.g., QB, LWR, RB)
+      schema:
+        type: string
+        minLength: 1
+      example: QB
+
+    PlayerNumber:
+      name: playerNumber
+      in: path
+      required: true
+      description: Player jersey number (unique within team)
+      schema:
+        type: integer
+        minimum: 0
+      example: 12
+
+  schemas:
+    CreateSportRequest:
+      type: object
+      required:
+        - code
+        - name
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: Unique sport code
+          example: NFL
+        name:
+          type: string
+          minLength: 1
+          description: Sport display name
+          example: National Football League
+
+    CreateTeamRequest:
+      type: object
+      required:
+        - code
+        - name
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: Unique team code
+          example: TB
+        name:
+          type: string
+          minLength: 1
+          description: Team display name
+          example: Buccaneers
+
+    CreatePositionRequest:
+      type: object
+      required:
+        - code
+        - name
+        - category
+        - displayOrder
+      properties:
+        code:
+          type: string
+          minLength: 1
+          description: Unique position code within the sport
+          example: QB
+        name:
+          type: string
+          minLength: 1
+          description: Position display name
+          example: Quarterback
+        category:
+          type: string
+          minLength: 1
+          description: Position category (e.g., Offense, Defense, Special Teams)
+          example: Offense
+        displayOrder:
+          type: integer
+          description: Display ordering within the depth chart
+          example: 1
+
+    AddPlayerRequest:
+      type: object
+      required:
+        - player
+      properties:
+        player:
+          $ref: "#/components/schemas/PlayerInfo"
+        depth:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: |
+            Target depth position (0-indexed).
+            - 0 = starter
+            - null/omitted = append to end
+            - Must not exceed current list size
+          example: 0
+
+    PlayerInfo:
+      type: object
+      required:
+        - number
+        - name
+      properties:
+        number:
+          type: integer
+          minimum: 0
+          description: Jersey number (unique within team)
+          example: 12
+        name:
+          type: string
+          minLength: 1
+          description: Player display name
+          example: Tom Brady
+
+    PlayerResponse:
+      type: object
+      required:
+        - number
+        - name
+      properties:
+        number:
+          type: integer
+          minimum: 0
+          description: Jersey number
+          example: 12
+        name:
+          type: string
+          description: Player display name
+          example: Tom Brady
+
+    DepthChartResponse:
+      type: object
+      required:
+        - teamCode
+        - teamName
+        - positions
+      properties:
+        teamCode:
+          type: string
+          description: Team code
+          example: TB
+        teamName:
+          type: string
+          description: Team display name
+          example: Buccaneers
+        positions:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              $ref: "#/components/schemas/PlayerResponse"
+          description: |
+            Map of position code to ordered player list.
+            Positions are in display order (Offense → Defense → Special Teams).
+            Empty arrays indicate positions with no assigned players.
+
+    ErrorResponse:
+      type: object
+      required:
+        - errorCode
+        - message
+        - timestamp
+        - path
+      properties:
+        errorCode:
+          type: string
+          description: Machine-readable error code
+          enum:
+            - TEAM_NOT_FOUND
+            - SPORT_NOT_FOUND
+            - POSITION_NOT_FOUND
+            - DUPLICATE_RESOURCE
+            - VALIDATION_ERROR
+            - INVALID_DEPTH
+            - INTERNAL_ERROR
+          example: TEAM_NOT_FOUND
+        message:
+          type: string
+          description: Human-readable error description
+          example: "Team not found: INVALID"
+        timestamp:
+          type: string
+          format: date-time
+          description: Error occurrence time (ISO 8601)
+          example: "2026-05-14T10:30:00Z"
+        path:
+          type: string
+          description: Request path that caused the error
+          example: /api/v1/teams/INVALID/depth-chart
+
+  responses:
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            missingPlayer:
+              summary: Missing required player field
+              value:
+                errorCode: VALIDATION_ERROR
+                message: "player: Player is required"
+                timestamp: "2026-05-14T10:30:00Z"
+                path: /api/v1/teams/TB/depth-chart/positions/QB/players
+            invalidDepth:
+              summary: Depth exceeds list size
+              value:
+                errorCode: INVALID_DEPTH
+                message: "Depth 5 exceeds current list size 2. Use depth=2 to append or omit depth entirely."
+                timestamp: "2026-05-14T10:30:00Z"
+                path: /api/v1/teams/TB/depth-chart/positions/QB/players
+
+    NotFound:
+      description: Team or position not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            teamNotFound:
+              summary: Unknown team
+              value:
+                errorCode: TEAM_NOT_FOUND
+                message: "Team not found: INVALID"
+                timestamp: "2026-05-14T10:30:00Z"
+                path: /api/v1/teams/INVALID/depth-chart
+            positionNotFound:
+              summary: Unknown position for sport
+              value:
+                errorCode: POSITION_NOT_FOUND
+                message: "Position 'INVALID' not found for sport: NFL"
+                timestamp: "2026-05-14T10:30:00Z"
+                path: /api/v1/teams/TB/depth-chart/positions/INVALID/players
+
+    SportNotFound:
+      description: Sport not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            errorCode: SPORT_NOT_FOUND
+            message: "Sport not found: INVALID"
+            timestamp: "2026-05-14T10:30:00Z"
+            path: /api/v1/sports/INVALID/teams
+
+    DuplicateResource:
+      description: Resource already exists
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            errorCode: DUPLICATE_RESOURCE
+            message: "Sport already exists: NFL"
+            timestamp: "2026-05-14T10:30:00Z"
+            path: /api/v1/sports
